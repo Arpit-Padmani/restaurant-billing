@@ -20,10 +20,40 @@ const users = [["Admin User", "admin@demo.com", "admin"], ["Cashier Priya", "cas
 for (const [name, email, role] of users) await UserModel.updateOne({ email }, { $setOnInsert: { name, email, role, password_hash: hash, is_active: true } }, { upsert: true });
 await SettingModel.updateOne({ key: "main" }, { $setOnInsert: { key: "main", restaurant_name: "Mirch & Masala", branch: "Koramangala", address: "12, 5th Block, Bengaluru 560095", phone: "080 4000 1234", gstin: "29ABCDE1234F1Z5", tax_rate: 5, invoice_prefix: "INV", upi_id: "mirchmasala@icici" } }, { upsert: true });
 
-const cats = ["Starters", "Main Course", "Breads", "Rice", "Beverages"]; const catId: Record<string, unknown> = {};
-for (const [i, name] of cats.entries()) catId[name] = (await CategoryModel.findOneAndUpdate({ name }, { $setOnInsert: { name, sort_order: i } }, { upsert: true, new: true }))._id;
-const menu: [string, string, number, boolean][] = [["Paneer Tikka", "Starters", 28000, true], ["Chicken 65", "Starters", 26000, false], ["Hara Bhara Kebab", "Starters", 22000, true], ["Butter Chicken", "Main Course", 34000, false], ["Dal Makhani", "Main Course", 24000, true], ["Palak Paneer", "Main Course", 26000, true], ["Garlic Naan", "Breads", 6500, true], ["Butter Roti", "Breads", 3500, true], ["Veg Biryani", "Rice", 24000, true], ["Chicken Biryani", "Rice", 29000, false], ["Masala Chai", "Beverages", 6000, true], ["Sweet Lassi", "Beverages", 9000, true], ["Fresh Lime Soda", "Beverages", 8000, true]];
-for (const [name, c, price, is_veg] of menu) await MenuItemModel.updateOne({ name }, { $setOnInsert: { name, category_id: catId[c], price, is_veg, is_available: true, description: "" } }, { upsert: true });
+const cats = ["Farsan & Starters", "Sabzi & Main Course", "Breads & Rotli", "Rice & Khichdi", "Thali & Combos", "Sweets & Beverages"]; const catId: Record<string, unknown> = {};
+for (const [i, name] of cats.entries()) catId[name] = (await CategoryModel.findOneAndUpdate({ name }, { $set: { sort_order: i } }, { upsert: true, new: true }))._id;
+const menu: [string, string, number, boolean, string][] = [
+  ["Khaman Dhokla", "Farsan & Starters", 12000, true, "Soft steamed gram flour cakes tempered with mustard and curry leaves"],
+  ["Khandvi", "Farsan & Starters", 14000, true, "Delicate gram flour rolls with coconut and sesame tempering"],
+  ["Fafda Jalebi", "Farsan & Starters", 16000, true, "Crispy gram flour strips paired with warm saffron jalebi"],
+  ["Patra (Alu Vadi)", "Farsan & Starters", 15000, true, "Spiced colocasia leaf rolls steamed and toasted with sesame"],
+  ["Sev Khamani", "Farsan & Starters", 14500, true, "Crumbled spiced dhokla topped with sev, pomegranate and coriander"],
+  ["Dalvada", "Farsan & Starters", 13000, true, "Crispy moong dal fritters served with fried green chillies and chutney"],
+  ["Undhiyu", "Sabzi & Main Course", 28000, true, "Classic Surti mixed vegetable curry with spiced muthiya"],
+  ["Sev Tameta Nu Shaak", "Sabzi & Main Course", 22000, true, "Tangy sweet-spicy tomato curry topped with thick besan sev"],
+  ["Lasaniya Batata", "Sabzi & Main Course", 21000, true, "Kathiyawadi baby potatoes simmered in garlic gravy"],
+  ["Ringan No Olo", "Sabzi & Main Course", 23000, true, "Smoky roasted brinjal mash cooked with green garlic and spices"],
+  ["Bhindi Masala (Gujarati)", "Sabzi & Main Course", 20000, true, "Crispy okra tossed with peanuts, sesame and mild sweet spices"],
+  ["Gujarati Kadhi", "Sabzi & Main Course", 15000, true, "Sweet and tangy yogurt-besan curry tempered with whole spices"],
+  ["Gujarati Dal", "Sabzi & Main Course", 16000, true, "Comforting sweet-sour toor dal with peanuts, kokum and jaggery"],
+  ["Bajra No Rotlo", "Breads & Rotli", 6500, true, "Rustic pearl millet flatbread finished with pure ghee"],
+  ["Thepla (Methi)", "Breads & Rotli", 8000, true, "Soft fenugreek-spiced whole wheat flatbread served with chhundo"],
+  ["Bhakri", "Breads & Rotli", 5500, true, "Crisp whole wheat flatbread brushed with homemade ghee"],
+  ["Puri (4 pcs)", "Breads & Rotli", 7000, true, "Puffed golden whole wheat puris"],
+  ["Fulka Rotli (Ghee)", "Breads & Rotli", 3000, true, "Soft hand-rolled wheat roti topped with desi ghee"],
+  ["Vaghareli Khichdi", "Rice & Khichdi", 19000, true, "Tempered rice and moong dal khichdi with vegetables and ghee"],
+  ["Gujarati Dal Khichdi", "Rice & Khichdi", 18000, true, "Classic comfort khichdi served with Gujarati kadhi"],
+  ["Masala Khichdi", "Rice & Khichdi", 21000, true, "Rich spiced Kathiyawadi khichdi with seasonal vegetables"],
+  ["Gujarati Executive Thali", "Thali & Combos", 32000, true, "2 sabzi, dal, kadhi, rotli, rice, farsan and sweet"],
+  ["Kathiyawadi Special Thali", "Thali & Combos", 36000, true, "Lasaniya batata, ringan olo, bajra rotlo, khichdi, kadhi and chaas"],
+  ["Shrikhand (Kesar Elaichi)", "Sweets & Beverages", 14000, true, "Creamy strained yogurt dessert flavoured with saffron and cardamom"],
+  ["Mohanthal", "Sweets & Beverages", 13000, true, "Rich roasted gram flour fudge garnished with almonds and pistachio"],
+  ["Aamras", "Sweets & Beverages", 16000, true, "Chilled Alphonso mango pulp served with a pinch of cardamom"],
+  ["Masala Chaas", "Sweets & Beverages", 5500, true, "Chilled spiced buttermilk with roasted cumin and coriander"],
+  ["Kesar Lassi", "Sweets & Beverages", 9500, true, "Thick sweet yogurt lassi infused with saffron strands"],
+  ["Masala Chai", "Sweets & Beverages", 4500, true, "Gujarati-style ginger cardamom milk tea"],
+];
+for (const [name, c, price, is_veg, description] of menu) await MenuItemModel.updateOne({ name }, { $set: { category_id: catId[c], price, is_veg, is_available: true, description } }, { upsert: true });
 for (const [i, zone] of ["Main Hall", "Main Hall", "Main Hall", "Main Hall", "Patio", "Patio", "Window", "Window"].entries()) { const name = `T-0${i + 1}`; await TableModel.updateOne({ name }, { $setOnInsert: { name, capacity: i % 3 === 0 ? 2 : 4, zone } }, { upsert: true }); }
 const custs = [["Ananya Rao", "9845067890"], ["Priya Nair", "9886012345"], ["Rahul Mehta", "9900112233"], ["Sana Khan", "9741098765"]];
 for (const [name, phone] of custs) await CustomerModel.updateOne({ phone }, { $setOnInsert: { name, phone } }, { upsert: true });

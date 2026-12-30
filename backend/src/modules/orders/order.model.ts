@@ -2,6 +2,7 @@ import { model, Schema } from "mongoose";
 import { makeSchema } from "../../lib/schema.js";
 
 export const KITCHEN_FLOW = ["pending", "preparing", "ready", "served"] as const;
+export const DELIVERY_PLATFORMS = ["direct", "zomato", "swiggy", "other"] as const;
 const itemSchema = makeSchema({
   menu_item_id: { type: Schema.Types.ObjectId, required: true },
   item_name: { type: String, required: true },
@@ -17,12 +18,17 @@ const itemSchema = makeSchema({
 const orderSchema = makeSchema({
   order_no: { type: Number, required: true, unique: true },
   type: { type: String, enum: ["dine_in", "takeaway", "delivery"], default: "dine_in" },
+  delivery_platform: { type: String, enum: DELIVERY_PLATFORMS, default: "direct" },
+  platform_order_id: { type: String, default: "" },
   table_id: { type: Schema.Types.ObjectId, ref: "DiningTable", default: null },
   customer_id: { type: Schema.Types.ObjectId, ref: "Customer", default: null },
   customer_name: { type: String, default: "" },
   phone: { type: String, default: "" },
   address: { type: String, default: "" },
   status: { type: String, enum: ["open", "billed", "paid", "cancelled"], default: "open", index: true },
+  prev_status: { type: String, default: null },
+  is_deleted: { type: Boolean, default: false, index: true },
+  deleted_at: { type: Date, default: null },
   cancel_reason: { type: String },
   created_by: { type: Schema.Types.ObjectId, ref: "User" },
   created_by_name: { type: String, default: "" },

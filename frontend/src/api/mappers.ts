@@ -16,7 +16,7 @@ export const mapSettings = (s: Raw): Settings => ({ name: s.restaurant_name, add
 
 const mapLine = (i: Raw): OrderLine => ({ id: i.id, itemId: String(i.menu_item_id), name: i.item_name, unitPrice: i.unit_price, qty: i.qty, note: i.note ?? "", veg: i.is_veg ?? true, status: i.kitchen_status, cancelReason: i.cancel_reason, sentAt: i.sent_at });
 export const mapOrder = (o: Raw): Order => ({
-  id: o.id, no: o.order_no, type: uiType(o.type), tableId: o.table_id ? String(o.table_id) : null, status: o.status, customerName: o.customer_name ?? "", phone: o.phone ?? "", address: o.address ?? "",
+  id: o.id, no: o.order_no, type: uiType(o.type), deliveryPlatform: o.delivery_platform ?? "direct", platformOrderId: o.platform_order_id ?? "", tableId: o.table_id ? String(o.table_id) : null, status: o.status, cancelReason: o.cancel_reason ?? undefined, customerName: o.customer_name ?? "", phone: o.phone ?? "", address: o.address ?? "",
   customerId: o.customer_id ? String(o.customer_id) : null, waiter: o.created_by_name ?? "", createdAt: o.created_at, lines: (o.items ?? []).map(mapLine),
 });
 export const mapInvoice = (i: Raw): Invoice => ({

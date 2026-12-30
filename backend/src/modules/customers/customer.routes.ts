@@ -16,7 +16,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** visits / spend / last visit come from paid invoices, never stored, so they can't drift. */
 async function stats(ids: unknown[]) {
-  const rows = await InvoiceModel.aggregate([{ $match: { customer_id: { $in: ids }, status: "paid" } }, { $group: { _id: "$customer_id", visits: { $sum: 1 }, total_spend: { $sum: "$grand_total" }, last_visit: { $max: "$created_at" } } }]);
+  const rows = await InvoiceModel.aggregate([{ $match: { is_deleted: { $ne: true }, customer_id: { $in: ids }, status: "paid" } }, { $group: { _id: "$customer_id", visits: { $sum: 1 }, total_spend: { $sum: "$grand_total" }, last_visit: { $max: "$created_at" } } }]);
   return new Map(rows.map(r => [String(r._id), r]));
 }
 const decorate = (c: InstanceType<typeof CustomerModel>, s?: { visits: number; total_spend: number; last_visit: Date }) => ({ ...c.toJSON(), visits: s?.visits ?? 0, total_spend: s?.total_spend ?? 0, last_visit: s?.last_visit ?? null });
@@ -36,7 +36,7 @@ customerRoutes.get("/:id", requireRole("admin", "cashier", "waiter"), route(asyn
 }));
 customerRoutes.get("/:id/history", requireRole("admin", "cashier"), route(async (req, res) => {
   const c = found(await CustomerModel.findById(oid(String(req.params.id))), "Customer");
-  const [visits, s] = await Promise.all([InvoiceModel.find({ customer_id: c._id, status: "paid" }).sort({ created_at: -1 }).limit(100), stats([c._id])]);
+  const [visits, s] = await Promise.all([InvoiceModel.find({ is_deleted: { $ne: true }, customer_id: c._id, status: "paid" }).sort({ created_at: -1 }).limit(100), stats([c._id])]);
   const st = s.get(c.id); res.json({ customer: decorate(c, st), average_bill: st ? Math.round(st.total_spend / st.visits) : 0, visits });
 }));
 customerRoutes.post("/", requireRole("admin", "cashier", "waiter"), route(async (req, res) => res.status(201).json(decorate(await CustomerModel.create(schema.parse(req.body))))));
@@ -45,6 +45,6 @@ customerRoutes.patch("/:id", requireRole("admin", "cashier"), route(async (req, 
 }));
 customerRoutes.delete("/:id", requireRole("admin"), route(async (req, res) => {
   const c = found(await CustomerModel.findById(oid(String(req.params.id))), "Customer");
-  if ((await InvoiceModel.exists({ customer_id: c._id })) || (await OrderModel.exists({ customer_id: c._id, status: { $ne: "cancelled" } }))) throw new AppError(409, "This customer has orders or bills, so they can't be deleted.");
+  if ((await InvoiceModel.exists({ is_deleted: { $ne: true }, customer_id: c._id })) || (await OrderModel.exists({ is_deleted: { $ne: true }, customer_id: c._id, status: { $ne: "cancelled" } }))) throw new AppError(409, "This customer has orders or bills, so they can't be deleted.");
   await c.deleteOne(); res.status(204).end();
 }));

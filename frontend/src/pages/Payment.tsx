@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useAppData } from "../data/AppData";
 import type { PayMode } from "../data/types";
 import { rupees, toPaise } from "../lib/format";
+import { downloadInvoicePdf } from "../lib/invoicePdf";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
 import { InputField } from "../components/ui/InputField";
@@ -29,6 +30,7 @@ export function Payment() {
   const [ref, setRef] = useState("");
   const [split, setSplit] = useState<{ cash: string; upi: string; card: string }>({ cash: "", upi: "", card: "" });
   const [err, setErr] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   if (!inv) return <Alert title="Bill not found"><Link className="underline" to="/invoices">Back to bills</Link></Alert>;
   const paid = inv.payments.reduce((t, p) => t + p.amount, 0);
@@ -53,10 +55,13 @@ export function Payment() {
       if (!entries.length) return setErr("Enter at least one amount.");
       if (splitTotal > balance) return setErr(`Split total is ${rupees(splitTotal - balance)} more than the balance.`);
     }
-    const r = await actions.addPayments(inv.id, entries);
-    if (!r.ok) return setErr(r.error);
-    if (r.value.paid) { toast("Payment complete"); navigate(`/receipt/${inv.id}?print=1`); }
-    else { toast(`Part payment saved. ${rupees(r.value.balance)} still due.`); setTendered(""); setSplit({ cash: "", upi: "", card: "" }); }
+    setSubmitting(true);
+    try {
+      const r = await actions.addPayments(inv.id, entries);
+      if (!r.ok) return setErr(r.error);
+      if (r.value.paid) { toast("Payment complete"); navigate(`/receipt/${inv.id}?print=1`); }
+      else { toast(`Part payment saved. ${rupees(r.value.balance)} still due.`); setTendered(""); setSplit({ cash: "", upi: "", card: "" }); }
+    } finally { setSubmitting(false); }
   };
 
   return <>
@@ -95,7 +100,10 @@ export function Payment() {
         <BillRows bill={inv} taxRate={inv.taxRate} itemCount={inv.lines.length} couponCode={inv.couponCode} />
         {paid > 0 && <div className="flex justify-between font-body text-body-md text-on-surface-variant"><span>Already paid</span><span className="font-mono">−{rupees(paid)}</span></div>}
         <div className="flex items-center justify-between border-t-[1.5px] border-outline-variant pt-gutter-md"><span className="font-headline text-title-lg">Amount due</span><span className="font-mono text-headline-lg font-bold tabular-nums">{rupees(balance)}</span></div>
-        <Button type="submit" size="lg" full icon="print">Complete Payment & Print Receipt</Button>
+        <div className="flex flex-col gap-gutter-sm">
+          <Button type="submit" size="lg" full icon="print" loading={submitting}>{submitting ? "Processing Payment…" : "Complete Payment & Print Receipt"}</Button>
+          <Button variant="secondary" full icon="download" onClick={() => downloadInvoicePdf(inv, state.settings)}>Download Invoice PDF</Button>
+        </div>
       </Panel>
     </form>
   </>;

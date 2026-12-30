@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useAppData } from "../data/AppData";
 import { fmtDateTime, rupees } from "../lib/format";
+import { downloadInvoicePdf } from "../lib/invoicePdf";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
 import { TopBarSlot } from "../components/layout/TopBar";
@@ -16,7 +17,7 @@ export function Receipt() {
   const hr = <div className="my-2 border-t border-dashed border-black" />;
   return <>
     <style>{`@page{size:80mm auto;margin:0}@media print{body{background:#fff!important}main{padding:0!important}}`}</style>
-    <TopBarSlot><Button icon="print" onClick={() => window.print()}>Print</Button>{inv.status === "unpaid" || inv.status === "partial" ? <Link to={`/payment/${inv.id}`}><Button variant="secondary">Collect payment</Button></Link> : null}<Link to="/tables"><Button variant="secondary">Done</Button></Link></TopBarSlot>
+    <TopBarSlot><Button icon="download" onClick={() => downloadInvoicePdf(inv, s)}>Download PDF</Button><Button variant="secondary" icon="print" onClick={() => window.print()}>Print</Button>{inv.status === "unpaid" || inv.status === "partial" ? <Link to={`/payment/${inv.id}`}><Button variant="secondary">Collect payment</Button></Link> : null}<Link to="/tables"><Button variant="secondary">Done</Button></Link></TopBarSlot>
     <div className="mx-auto flex max-w-[340px] flex-col gap-gutter-md">
       {inv.status === "void" && <Alert title="VOID">{inv.voidReason}</Alert>}
       {inv.status !== "void" && inv.status !== "paid" && <Alert title="Payment pending">Balance {rupees(inv.grandTotal - paid)}</Alert>}

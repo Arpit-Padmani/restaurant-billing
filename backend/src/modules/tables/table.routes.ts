@@ -13,8 +13,8 @@ const schema = z.object({ name: z.string().trim().min(1).max(20), capacity: z.nu
 
 /** Table status is never stored: it comes from the table's active order (none = free, open, billed). */
 export async function tablesWithStatus() {
-  const [tables, orders] = await Promise.all([TableModel.find().sort({ name: 1 }), OrderModel.find({ status: { $in: ["open", "billed"] }, table_id: { $ne: null } })]);
-  const invoices = await InvoiceModel.find({ order_id: { $in: orders.map(o => o._id) }, status: { $in: ["unpaid", "partial", "paid"] } });
+  const [tables, orders] = await Promise.all([TableModel.find().sort({ name: 1 }), OrderModel.find({ is_deleted: { $ne: true }, status: { $in: ["open", "billed"] }, table_id: { $ne: null } })]);
+  const invoices = await InvoiceModel.find({ is_deleted: { $ne: true }, order_id: { $in: orders.map(o => o._id) }, status: { $in: ["unpaid", "partial", "paid"] } });
   return tables.map(t => {
     const o = orders.find(x => String(x.table_id) === t.id && (x.status === "billed" || x.items.some((i: any) => i.kitchen_status !== "cancelled"))); const inv = o && invoices.find(i => String(i.order_id) === o.id);
     return {
@@ -34,6 +34,6 @@ tableRoutes.patch("/:id", requireRole("admin"), route(async (req, res) => {
 }));
 tableRoutes.delete("/:id", requireRole("admin"), route(async (req, res) => {
   const t = found(await TableModel.findById(oid(String(req.params.id))), "Table");
-  if (await OrderModel.exists({ table_id: t._id, status: { $in: ["open", "billed"] } })) throw new AppError(409, "This table has an open order. Finish or transfer it first.");
+  if (await OrderModel.exists({ is_deleted: { $ne: true }, table_id: t._id, status: { $in: ["open", "billed"] } })) throw new AppError(409, "This table has an open order. Finish or transfer it first.");
   await t.deleteOne(); res.status(204).end();
 }));

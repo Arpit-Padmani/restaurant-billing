@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
-import { invoiceForOrder, useAppData } from "../data/AppData";
+import { useAppData, invoiceForOrder } from "../data/AppData";
 import { calculate, couponProblem } from "../lib/billing";
 import { digits, fmtDate, fmtPhone, rupees, rupeesShort, toPaise } from "../lib/format";
+import { downloadDraftBillPdf, downloadInvoicePdf } from "../lib/invoicePdf";
 import { Alert } from "../components/ui/Alert";
 import { Button } from "../components/ui/Button";
 import { Avatar } from "../components/ui/Avatar";
@@ -16,10 +16,9 @@ import { Pill } from "../components/ui/Pill";
 import { useToast } from "../components/ui/Toast";
 import { TopBarSlot } from "../components/layout/TopBar";
 import { BillRows } from "../components/billing/BillRows";
-import { VoidInvoiceModal } from "../components/billing/VoidInvoiceModal";
 
 export function Billing() {
-  const { orderId } = useParams(); const navigate = useNavigate(); const toast = useToast(); const { user } = useAuth();
+  const { orderId } = useParams(); const navigate = useNavigate(); const toast = useToast();
   const { state, actions } = useAppData();
   const order = state.orders.find(o => o.id === orderId);
   const existing = order ? invoiceForOrder(state.invoices, order.id) : undefined;
@@ -33,22 +32,24 @@ export function Billing() {
   const [code, setCode] = useState(""); const [applied, setApplied] = useState<string | null>(null); const [codeErr, setCodeErr] = useState("");
   const [manual, setManual] = useState("0");
   const [custModal, setCustModal] = useState(false); const [cName, setCName] = useState(""); const [cPhone, setCPhone] = useState(""); const [cErr, setCErr] = useState<{ name?: string; phone?: string }>({});
-  const [voiding, setVoiding] = useState(false);
+  const [proceeding, setProceeding] = useState(false);
+  const [custReqErr, setCustReqErr] = useState("");
+  const customerPanelRef = useRef<HTMLDivElement>(null);
 
   const customer = state.customers.find(c => c.id === customerId) ?? null;
   const appliedCoupon = state.coupons.find(c => c.code === applied) ?? null;
   const eligible = useMemo(() => state.coupons.filter(c => !couponProblem(c, subtotal)), [state.coupons, customerId, subtotal]);
   const bill = existing ? { ...existing, taxable: existing.subtotal - existing.couponDiscount - existing.manualDiscount } : calculate(subtotal, appliedCoupon, toPaise(manual), state.settings.taxRate);
-  const isAdmin = user?.role === "admin";
 
   if (!order) return <Alert title="Order not found">It may have been paid or removed. <Link className="underline" to="/tables">Back to tables</Link></Alert>;
-  const where = order.type === "dine-in" ? `Table ${state.tables.find(t => t.id === order.tableId)?.name ?? ""}` : order.type === "delivery" ? "Delivery" : "Takeaway";
+  const platformName = order?.deliveryPlatform === "zomato" ? "Zomato" : order?.deliveryPlatform === "swiggy" ? "Swiggy" : order?.deliveryPlatform === "other" ? "Other" : "";
+  const where = !order ? "" : order.type === "dine-in" ? `Table ${state.tables.find(t => t.id === order.tableId)?.name ?? ""}` : order.type === "delivery" ? `Delivery${platformName ? ` · ${platformName}` : ""}${order.platformOrderId ? ` #${order.platformOrderId}` : ""}` : "Takeaway";
 
   const find = () => {
     const d = digits(phone).slice(-10);
     if (d.length !== 10) { setNotFound(false); return toast("Enter a 10-digit phone number.", "error"); }
     const c = state.customers.find(x => x.phone === d);
-    if (c) { setCustomerId(c.id); setNotFound(false); } else { setCustomerId(null); setNotFound(true); setCPhone(phone); setCName(""); }
+    if (c) { setCustomerId(c.id); setNotFound(false); setCustReqErr(""); } else { setCustomerId(null); setNotFound(true); setCPhone(phone); setCName(""); }
   };
   const applyCode = (raw: string) => {
     const c = state.coupons.find(x => x.code.toLowerCase() === raw.trim().toLowerCase());
@@ -61,17 +62,41 @@ export function Billing() {
     const e: typeof cErr = {}; if (!cName.trim()) e.name = "Enter the customer's name."; if (digits(cPhone).length !== 10) e.phone = "Phone must be 10 digits.";
     setCErr(e); if (Object.keys(e).length) return;
     const r = await actions.saveCustomer({ name: cName.trim(), phone: cPhone }); if (!r.ok) return setCErr({ phone: r.error });
-    setCustomerId(r.value); setPhone(fmtPhone(cPhone)); setNotFound(false); setCustModal(false); toast(`${cName.trim()} added`);
+    setCustomerId(r.value); setPhone(fmtPhone(cPhone)); setNotFound(false); setCustReqErr(""); setCustModal(false); toast(`${cName.trim()} added`);
   };
   const proceed = async () => {
     if (existing) return navigate(`/payment/${existing.id}`);
-    const r = await actions.createInvoice(order.id, { couponCode: applied ?? undefined, manualDiscount: bill.manualDiscount, customerId });
-    if (!r.ok) return toast(r.error, "error");
-    navigate(`/payment/${r.value}`);
+    if (!customer) {
+      const msg = "Please find and select a customer (or add a new customer) before proceeding to payment.";
+      setCustReqErr(msg);
+      toast("Select a customer before proceeding to payment.", "error");
+      customerPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    setCustReqErr("");
+    setProceeding(true);
+    try {
+      const r = await actions.createInvoice(order.id, { couponCode: applied ?? undefined, manualDiscount: bill.manualDiscount, customerId: customer.id });
+      if (!r.ok) return toast(r.error, "error");
+      navigate(`/payment/${r.value}`);
+    } finally { setProceeding(false); }
   };
-  const doVoid = async (reason: string) => {
-    if (!existing) return; const r = await actions.voidInvoice(existing.id, reason);
-    if (!r.ok) return toast(r.error, "error"); setVoiding(false); setApplied(null); setCode(""); toast("Bill voided. You can create a new one."); 
+  const downloadPdf = () => {
+    if (existing) {
+      downloadInvoicePdf(existing, state.settings);
+      return;
+    }
+    const tableName = order.type === "dine-in" ? state.tables.find(t => t.id === order.tableId)?.name : undefined;
+    downloadDraftBillPdf({
+      order,
+      tableName,
+      lines,
+      customerName: customer?.name ?? order.customerName,
+      phone: customer?.phone ?? order.phone,
+      couponCode: applied,
+      taxRate: state.settings.taxRate,
+      bill,
+    }, state.settings);
   };
 
   const cols: Column<(typeof lines)[number]>[] = [
@@ -90,8 +115,7 @@ export function Billing() {
     <div className="grid grid-cols-1 items-start gap-gutter-xl pb-20 lg:grid-cols-[1fr_420px] lg:pb-0">
       <section className="flex min-w-0 flex-col gap-gutter-xl">
         {existing && <Alert title={`Bill ${existing.no} is already created`}>
-          To change the coupon or discount, an Admin must void it and create a new one.{" "}
-          {isAdmin && <button type="button" onClick={() => setVoiding(true)} className="font-semibold underline">Void this bill</button>}
+          This bill is finalized. Proceed to payment to collect the amount due.
         </Alert>}
 
         <Panel className="overflow-hidden">
@@ -102,13 +126,15 @@ export function Billing() {
           <DataTable columns={cols} rows={lines} rowKey={l => l.id} empty={{ icon: "receipt_long", title: "Nothing to bill", text: "Add dishes and send them to the kitchen first." }} />
         </Panel>
 
-        <Panel className="flex flex-col gap-gutter-lg p-gutter-lg">
-          <PanelHeader title="Customer & Coupons" subtitle="Search by phone to see personal and general coupons (1 coupon per bill)."
+        <Panel className={`flex flex-col gap-gutter-lg p-gutter-lg ${custReqErr ? "!border-error" : ""}`}>
+          <div ref={customerPanelRef} className="flex flex-col gap-gutter-lg">
+          <PanelHeader title="Customer & Coupons" subtitle="Select or add a customer (required for billing). 1 coupon per bill."
             action={<Button variant="secondary" size="sm" icon="person_add" disabled={locked} onClick={() => { setCName(""); setCPhone(phone); setCErr({}); setCustModal(true); }}>Add new customer</Button>} />
           <form className="flex flex-col gap-gutter-sm sm:flex-row sm:items-end" onSubmit={e => { e.preventDefault(); find(); }}>
-            <div className="flex-1"><InputField label="Customer phone" icon="call" type="tel" inputMode="numeric" placeholder="Enter 10-digit customer phone..." value={phone} disabled={locked} onChange={e => { setPhone(e.target.value); setNotFound(false); }} /></div>
+            <div className="flex-1"><InputField label="Customer phone *" icon="call" type="tel" inputMode="numeric" placeholder="Enter 10-digit customer phone..." value={phone} disabled={locked} error={custReqErr} onChange={e => { setPhone(e.target.value); setNotFound(false); setCustReqErr(""); }} /></div>
             <Button type="submit" size="lg" disabled={locked}>Find</Button>
           </form>
+          </div>
 
           {notFound && <p className="rounded-control border-[1.5px] border-outline-variant bg-surface-low p-gutter-md font-body text-body-md text-on-surface-variant">No customer with this number. <button type="button" className="font-semibold text-primary underline" onClick={() => { setCName(""); setCErr({}); setCustModal(true); }}>Add them now</button> to apply their coupons.</p>}
           {customer && <div className="flex flex-wrap items-center justify-between gap-gutter-md rounded-card border-[1.5px] border-outline-variant bg-surface-low p-gutter-md">
@@ -148,7 +174,9 @@ export function Billing() {
         <BillRows bill={bill} taxRate={state.settings.taxRate} itemCount={lines.length} couponCode={existing ? existing.couponCode : applied} />
         <div className="flex items-center justify-between border-t-[1.5px] border-outline-variant pt-gutter-md"><span className="font-headline text-title-lg">Total Payable</span><span className="font-mono text-headline-lg font-bold tabular-nums">{rupees(bill.grandTotal)}</span></div>
         <div className="flex flex-col gap-gutter-sm">
-          <Button size="lg" full iconRight="arrow_forward" disabled={!lines.length} onClick={proceed}>{existing ? "Go to Payment" : "Proceed to Payment"}</Button>
+          <Button size="lg" full iconRight="arrow_forward" loading={proceeding} disabled={!lines.length} onClick={proceed}>{existing ? "Go to Payment" : proceeding ? "Creating Bill…" : "Proceed to Payment"}</Button>
+          {!existing && !customer && <p className="text-center font-label text-label-sm text-error">Customer is required to proceed to payment.</p>}
+          <Button variant="secondary" full icon="download" disabled={!lines.length} onClick={downloadPdf}>{existing ? "Download Invoice PDF" : "Download Draft PDF"}</Button>
           <Button variant="secondary" full icon="print" onClick={() => window.print()}>Print Draft Bill</Button>
         </div>
       </Panel>
@@ -156,13 +184,12 @@ export function Billing() {
 
     <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-gutter-md border-t-[1.5px] border-outline-variant bg-surface-lowest px-gutter-lg py-gutter-md lg:hidden print:hidden">
       <div><p className="font-label text-label-sm text-on-surface-variant">Total Payable</p><p className="font-mono text-title-lg font-bold tabular-nums">{rupees(bill.grandTotal)}</p></div>
-      <Button iconRight="arrow_forward" disabled={!lines.length} onClick={proceed}>Payment</Button>
+      <Button iconRight="arrow_forward" loading={proceeding} disabled={!lines.length} onClick={proceed}>Payment</Button>
     </div>
 
     <Modal open={custModal} title="Add new customer" onClose={() => setCustModal(false)} confirmLabel="Save customer" onConfirm={saveCustomer}>
       <InputField label="Full name" placeholder="e.g. Karthik Rao" value={cName} onChange={e => setCName(e.target.value)} error={cErr.name} autoFocus />
       <InputField label="Phone number" type="tel" inputMode="numeric" placeholder="98450 67890" value={cPhone} onChange={e => setCPhone(e.target.value)} error={cErr.phone} />
     </Modal>
-    <VoidInvoiceModal invoice={voiding ? existing ?? null : null} onClose={() => setVoiding(false)} onConfirm={doVoid} />
   </>;
 }

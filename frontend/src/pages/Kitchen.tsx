@@ -27,6 +27,7 @@ export function Kitchen() {
   const [, tick] = useState(0);
   const [cancel, setCancel] = useState<{ order: Order; line: OrderLine } | null>(null);
   const [reason, setReason] = useState(""); const [err, setErr] = useState("");
+  const [advancingId, setAdvancingId] = useState<string | null>(null);
   const isAdmin = user?.role === "admin";
 
   // One ticket per order; its stage is the earliest stage any live line is still at.
@@ -40,9 +41,10 @@ export function Kitchen() {
 
   const count = (s: Stage) => tickets.filter(t => t.stage === s).length;
   const visible = tickets.filter(t => filter === "all" || t.stage === filter);
-  const where = (o: Order) => (o.type === "dine-in" ? `Table ${state.tables.find(t => t.id === o.tableId)?.name ?? "—"}` : o.type === "delivery" ? `Delivery #D-${o.no}` : `Takeaway #T-${o.no}`);
+  const platformTag = (o: Order) => o.deliveryPlatform === "zomato" ? "Zomato" : o.deliveryPlatform === "swiggy" ? "Swiggy" : o.deliveryPlatform === "other" ? "Other" : "Delivery";
+  const where = (o: Order) => (o.type === "dine-in" ? `Table ${state.tables.find(t => t.id === o.tableId)?.name ?? "—"}` : o.type === "delivery" ? `${platformTag(o)}${o.platformOrderId ? ` #${o.platformOrderId}` : ` #D-${o.no}`}` : `Takeaway #T-${o.no}`);
 
-  const advance = async (t: Ticket) => { const r = await actions.setLineStatuses(t.order.id, t.stage as KitchenStatus, action[t.stage].to); if (!r.ok) return toast(r.error, "error"); toast(`${where(t.order)}: ${action[t.stage].label.toLowerCase()}`); };
+  const advance = async (t: Ticket) => { setAdvancingId(t.order.id); try { const r = await actions.setLineStatuses(t.order.id, t.stage as KitchenStatus, action[t.stage].to); if (!r.ok) return toast(r.error, "error"); toast(`${where(t.order)}: ${action[t.stage].label.toLowerCase()}`); } finally { setAdvancingId(null); } };
   const confirmCancel = async () => {
     if (!cancel) return; if (!reason.trim()) return setErr("Enter a reason for the cancellation.");
     const r = await actions.cancelLine(cancel.order.id, cancel.line.id, reason.trim()); if (!r.ok) return toast(r.error, "error"); toast(`${cancel.line.name} cancelled`); setCancel(null); setReason("");
@@ -64,7 +66,7 @@ export function Kitchen() {
         {visible.map(t => { const wait = minutesSince(t.since); return <Panel as="article" key={t.order.id} className="flex h-full flex-col justify-between overflow-hidden">
           <div>
             <div className={`flex items-center justify-between gap-gutter-sm border-b-[1.5px] border-outline-variant px-gutter-lg py-gutter-md ${head[t.stage]}`}>
-              <div><p className="font-headline text-title-lg">{where(t.order)} · #{t.order.no}</p><p className="font-label text-label-sm">{t.order.type === "dine-in" ? "Dine-in" : t.order.type === "delivery" ? `Delivery · ${t.order.customerName || t.order.address}` : "Takeaway"} · Waiter: {t.order.waiter.split(" ")[0]}</p></div>
+              <div><p className="font-headline text-title-lg">{where(t.order)} · #{t.order.no}</p><p className="font-label text-label-sm">{t.order.type === "dine-in" ? `Dine-in${t.order.customerName ? ` · ${t.order.customerName}` : ""}` : t.order.type === "delivery" ? `Delivery${t.order.deliveryPlatform && t.order.deliveryPlatform !== "direct" ? ` (${platformTag(t.order)})` : ""}${t.order.customerName || t.order.address ? ` · ${t.order.customerName || t.order.address}` : ""}` : `Takeaway${t.order.customerName ? ` · ${t.order.customerName}` : ""}`} · Waiter: {t.order.waiter.split(" ")[0]}</p></div>
               <div className="flex flex-col items-end gap-1">
                 <span className={`rounded-full px-2.5 py-0.5 font-label text-label-sm capitalize ${chip[t.stage]}`}>{t.stage}</span>
                 <span className={`font-mono text-mono-sm font-semibold ${wait > 15 ? "text-error" : ""}`}>Wait: {String(wait).padStart(2, "0")}m</span>
@@ -79,7 +81,7 @@ export function Kitchen() {
               </li>)}
             </ul>
           </div>
-          <div className="p-gutter-lg pt-0"><Button variant={t.stage === "ready" ? "outline" : "primary"} full size="lg" onClick={() => advance(t)}>{action[t.stage].label}</Button></div>
+          <div className="p-gutter-lg pt-0"><Button variant={t.stage === "ready" ? "outline" : "primary"} full size="lg" loading={advancingId === t.order.id} onClick={() => advance(t)}>{action[t.stage].label}</Button></div>
         </Panel>; })}
       </div>}
 

@@ -13,6 +13,7 @@ export function SettingsPage() {
   const { state, actions } = useAppData(); const toast = useToast(); const s = state.settings;
   const [f, setF] = useState({ name: s.name, address: s.address, phone: s.phone, gstin: s.gstin, taxRate: String(s.taxRate), invoicePrefix: s.invoicePrefix, upiId: s.upiId });
   const [err, setErr] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF(p => ({ ...p, [k]: e.target.value }));
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); const x: Record<string, string> = {}; const tax = Number(f.taxRate);
@@ -22,9 +23,12 @@ export function SettingsPage() {
     if (f.taxRate.trim() === "" || !Number.isFinite(tax) || tax < 0 || tax > 28) x.taxRate = "Enter a rate between 0 and 28.";
     if (!/^[A-Za-z0-9]{2,6}$/.test(f.invoicePrefix.trim())) x.invoicePrefix = "Use 2–6 letters or numbers.";
     setErr(x); if (Object.keys(x).length) return;
-    const r = await actions.saveSettings({ ...s, name: f.name.trim(), address: f.address.trim(), phone: f.phone.trim(), gstin: g, taxRate: tax, invoicePrefix: f.invoicePrefix.trim().toUpperCase(), upiId: f.upiId.trim() });
-    if (!r.ok) return toast(r.error, "error");
-    toast("Settings saved");
+    setSaving(true);
+    try {
+      const r = await actions.saveSettings({ ...s, name: f.name.trim(), address: f.address.trim(), phone: f.phone.trim(), gstin: g, taxRate: tax, invoicePrefix: f.invoicePrefix.trim().toUpperCase(), upiId: f.upiId.trim() });
+      if (!r.ok) return toast(r.error, "error");
+      toast("Settings saved");
+    } finally { setSaving(false); }
   };
   return <div className="mx-auto flex max-w-2xl flex-col gap-gutter-lg">
     <form onSubmit={submit} noValidate className="flex flex-col gap-gutter-lg">
@@ -37,7 +41,7 @@ export function SettingsPage() {
         <InputField label="Invoice prefix" value={f.invoicePrefix} error={err.invoicePrefix} onChange={e => setF(p => ({ ...p, invoicePrefix: e.target.value.toUpperCase() }))} maxLength={6} />
         <div className="sm:col-span-2"><InputField label="UPI ID" value={f.upiId} onChange={set("upiId")} /></div>
       </Panel>
-      <div className="flex justify-end"><Button type="submit">Save settings</Button></div>
+      <div className="flex justify-end"><Button type="submit" loading={saving}>{saving ? "Saving…" : "Save settings"}</Button></div>
     </form>
     <Link to="/settings/users"><Panel className="flex items-center gap-gutter-md p-gutter-lg transition-colors hover:border-primary">
       <Icon name="badge" size={24} className="text-primary" />

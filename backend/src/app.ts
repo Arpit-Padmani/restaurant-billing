@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { corsOrigins } from "./config/env.js";
+import { connectDatabase } from "./config/db.js";
 import { errorHandler } from "./middleware/error.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { couponRoutes } from "./modules/coupons/coupon.routes.js";
@@ -34,3 +35,8 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/settings", settingRoutes);
 app.use("/api", (_req, _res, next) => next(new AppError(404, "Route not found")));
 app.use(errorHandler);
+
+export default async function handler(req: express.Request, res: express.Response) {
+  if (req.method !== "OPTIONS") await connectDatabase();
+  return app(req, res);
+}

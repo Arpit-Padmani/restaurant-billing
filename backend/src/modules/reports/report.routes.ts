@@ -21,13 +21,13 @@ reportRoutes.use(requireAuth, requireRole("admin"));
 
 // Only paid bills count as sales. Void and unpaid bills are left out.
 reportRoutes.get("/summary", route(async (req, res) => {
-  const { from, to, start, end } = range(rangeQ.parse(req.query)); const match = { status: "paid", created_at: { $gte: start, $lt: end } };
+  const { from, to, start, end } = range(rangeQ.parse(req.query)); const match = { is_deleted: { $ne: true }, status: "paid", created_at: { $gte: start, $lt: end } };
   const [[tot], payments, top, daily, open] = await Promise.all([
     InvoiceModel.aggregate([{ $match: match }, { $group: { _id: null, sales: { $sum: "$grand_total" }, bill_count: { $sum: 1 } } }]),
     InvoiceModel.aggregate([{ $match: match }, { $unwind: "$payments" }, { $group: { _id: "$payments.mode", amount: { $sum: "$payments.amount" } } }]),
     InvoiceModel.aggregate([{ $match: match }, { $unwind: "$lines" }, { $group: { _id: "$lines.item_name", qty: { $sum: "$lines.qty" }, amount: { $sum: { $multiply: ["$lines.qty", "$lines.unit_price"] } } } }, { $sort: { qty: -1 } }, { $limit: 5 }]),
     InvoiceModel.aggregate([{ $match: match }, { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$created_at", timezone: "+05:30" } }, sales: { $sum: "$grand_total" }, bills: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
-    OrderModel.countDocuments({ status: { $in: ["open", "billed"] } }),
+    OrderModel.countDocuments({ is_deleted: { $ne: true }, status: { $in: ["open", "billed"] } }),
   ]);
   const sales = tot?.sales ?? 0; const bill_count = tot?.bill_count ?? 0;
   res.json({
@@ -40,7 +40,7 @@ reportRoutes.get("/summary", route(async (req, res) => {
 const csv = (v: unknown) => { const s = String(v ?? ""); return /^[=+\-@]/.test(s) || /[",\n]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""')}"` : s; }; // quotes + blocks spreadsheet formula injection
 reportRoutes.get("/export", route(async (req, res) => {
   const { from, to, start, end } = range(rangeQ.parse(req.query));
-  const rows = await InvoiceModel.find({ created_at: { $gte: start, $lt: end } }).sort({ created_at: 1 });
+  const rows = await InvoiceModel.find({ is_deleted: { $ne: true }, created_at: { $gte: start, $lt: end } }).sort({ created_at: 1 });
   const head = ["Invoice", "Date", "Customer", "Phone", "Type", "Subtotal", "Coupon", "Discount", "Manual discount", "CGST", "SGST", "Round off", "Total", "Paid", "Status"];
   const r = (p: number) => (p / 100).toFixed(2);
   const lines = rows.map((i: any) => [i.invoice_no, i.created_at.toISOString(), i.customer_name, i.phone, i.type_label, r(i.subtotal!), i.coupon_code ?? "", r(i.coupon_discount!), r(i.manual_discount!), r(i.cgst!), r(i.sgst!), r(i.round_off!), r(i.grand_total!), r(i.payments.reduce((t: number, p: any) => t + p.amount, 0)), i.status].map(csv).join(","));

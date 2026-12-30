@@ -13,9 +13,10 @@ export type Coupon = {
 export type KitchenStatus = "draft" | "pending" | "preparing" | "ready" | "served" | "cancelled";
 export type OrderLine = { id: string; itemId: string; name: string; unitPrice: number; qty: number; note: string; veg: boolean; status: KitchenStatus; cancelReason?: string; sentAt?: string };
 export type OrderType = "dine-in" | "takeaway" | "delivery";
+export type DeliveryPlatform = "direct" | "zomato" | "swiggy" | "other";
 export type Order = {
-  id: string; no: number; type: OrderType; tableId?: string | null; status: "open" | "billed" | "paid" | "cancelled";
-  customerName: string; phone: string; address: string; customerId?: string | null; waiter: string; createdAt: string; lines: OrderLine[];
+  id: string; no: number; type: OrderType; deliveryPlatform?: DeliveryPlatform; platformOrderId?: string; tableId?: string | null; status: "open" | "billed" | "paid" | "cancelled";
+  cancelReason?: string; customerName: string; phone: string; address: string; customerId?: string | null; waiter: string; createdAt: string; lines: OrderLine[];
 };
 
 export type PayMode = "cash" | "upi" | "card";

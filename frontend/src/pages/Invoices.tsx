@@ -1,24 +1,21 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
 import { useAppData } from "../data/AppData";
 import { dayKey, fmtDateTime, rupees } from "../lib/format";
+import { downloadInvoicePdf } from "../lib/invoicePdf";
 import { Button } from "../components/ui/Button";
 import { DataTable } from "../components/ui/DataTable";
 import { FilterTabs } from "../components/ui/FilterTabs";
 import { Panel } from "../components/ui/Panel";
 import { Pill } from "../components/ui/Pill";
 import { SearchInput } from "../components/ui/SearchInput";
-import { useToast } from "../components/ui/Toast";
 import { TopBarSlot } from "../components/layout/TopBar";
-import { VoidInvoiceModal } from "../components/billing/VoidInvoiceModal";
 import type { Invoice } from "../data/types";
 
 type Tab = "all" | "paid" | "unpaid" | "void";
 export function Invoices() {
-  const { state, actions } = useAppData(); const { user } = useAuth(); const navigate = useNavigate(); const toast = useToast();
+  const { state } = useAppData(); const navigate = useNavigate();
   const [q, setQ] = useState(""); const [tab, setTab] = useState<Tab>("all"); const [date, setDate] = useState(dayKey(new Date().toISOString()));
-  const [voiding, setVoiding] = useState<Invoice | null>(null);
   const day = useMemo(() => state.invoices.filter(i => !date || dayKey(i.createdAt) === date).filter(i => { const t = q.trim().toLowerCase(); return !t || i.no.toLowerCase().includes(t) || i.customerName.toLowerCase().includes(t) || i.phone.includes(t); }), [state.invoices, date, q]);
   const isUnpaid = (i: Invoice) => i.status === "unpaid" || i.status === "partial";
   const rows = day.filter(i => tab === "all" || (tab === "paid" ? i.status === "paid" : tab === "unpaid" ? isUnpaid(i) : i.status === "void"));
@@ -43,11 +40,10 @@ export function Invoices() {
         { header: "Actions", align: "right", cell: i => <div className="flex flex-wrap justify-end gap-gutter-xs">
           {isUnpaid(i) && <Link to={`/payment/${i.id}`}><Button size="sm">Collect</Button></Link>}
           <Link to={`/receipt/${i.id}`}><Button size="sm" variant="secondary">View</Button></Link>
+          <Button size="sm" variant="secondary" icon="download" onClick={() => downloadInvoicePdf(i, state.settings)}>PDF</Button>
           <Link to={`/receipt/${i.id}?print=1`}><Button size="sm" variant="secondary" icon="print">Reprint</Button></Link>
-          {user?.role === "admin" && i.status !== "void" && <Button size="sm" variant="danger" onClick={() => setVoiding(i)}>Void</Button>}
         </div> },
       ]} /></Panel>
     </div>
-    <VoidInvoiceModal invoice={voiding} onClose={() => setVoiding(null)} onConfirm={async reason => { const r = await actions.voidInvoice(voiding!.id, reason); if (!r.ok) toast(r.error, "error"); else { toast("Bill voided"); setVoiding(null); } }} />
   </>;
 }

@@ -3,9 +3,9 @@ import { StatusBadge, statusMeta } from "../ui/StatusBadge";
 import type { Table } from "../../api/client";
 import { money } from "../../api/client";
 
-type Props = { table: Table; onStart: (t: Table) => void; onOpen: (t: Table) => void; onPay: (t: Table) => void; onEdit: (t: Table) => void; canEdit: boolean };
+type Props = { table: Table; onStart: (t: Table) => void; onOpen: (t: Table) => void; onPay: (t: Table) => void; onEdit: (t: Table) => void; onHistory: (t: Table) => void; canEdit: boolean };
 
-export function TableCard({ table, onStart, onOpen, onPay, onEdit, canEdit }: Props) {
+export function TableCard({ table, onStart, onOpen, onPay, onEdit, onHistory, canEdit }: Props) {
   const m = statusMeta[table.status];
   return <article className={`flex h-full flex-col justify-between gap-gutter-md rounded-card border-[1.5px] bg-surface-lowest p-gutter-lg ${m.border}`}>
     <header className="flex items-start justify-between gap-gutter-sm">
@@ -23,6 +23,7 @@ export function TableCard({ table, onStart, onOpen, onPay, onEdit, canEdit }: Pr
       {table.status === "free" && <Button variant="secondary" className="flex-1 bg-surface-low" onClick={() => onStart(table)}>Start order</Button>}
       {table.status === "open" && <Button className="flex-1" onClick={() => onOpen(table)}>Open order</Button>}
       {table.status === "billed" && <Button variant="billed" className="flex-1" onClick={() => onPay(table)}>Collect payment</Button>}
+      <IconButton icon="history" label={`Order history for ${table.name}`} onClick={() => onHistory(table)} />
       {canEdit && <IconButton icon="edit" label={`Edit ${table.name}`} onClick={() => onEdit(table)} />}
     </footer>
   </article>;

@@ -11,13 +11,22 @@ import { CustomerModel } from "../customers/customer.model.js";
 import { InvoiceModel } from "../invoices/invoice.model.js";
 import { MenuItemModel } from "../menu/menu.model.js";
 import { TableModel } from "../tables/table.model.js";
-import { KITCHEN_FLOW, OrderModel, type OrderDoc } from "./order.model.js";
+import { DELIVERY_PLATFORMS, KITCHEN_FLOW, OrderModel, type OrderDoc } from "./order.model.js";
 
-export const createOrderSchema = z.object({
-  type: z.enum(["dine_in", "takeaway", "delivery"]).default("dine_in"), table_id: z.string().nullable().optional(), customer_id: z.string().nullable().optional(),
-  customer_name: z.string().trim().max(80).default(""), phone: z.string().trim().max(20).default(""), address: z.string().trim().max(200).default(""),
+const itemInputSchema = z.object({
+  menu_item_id: z.string(),
+  qty: z.number().int().min(1).max(99),
+  note: z.string().trim().max(120).default(""),
 });
-export const addItemsSchema = z.object({ items: z.array(z.object({ menu_item_id: z.string(), qty: z.number().int().min(1).max(99), note: z.string().trim().max(120).default("") })).min(1) });
+export const createOrderSchema = z.object({
+  type: z.enum(["dine_in", "takeaway", "delivery"]).default("dine_in"),
+  delivery_platform: z.enum(DELIVERY_PLATFORMS).default("direct"),
+  platform_order_id: z.string().trim().max(40).default(""),
+  table_id: z.string().nullable().optional(), customer_id: z.string().nullable().optional(),
+  customer_name: z.string().trim().max(80).default(""), phone: z.string().trim().max(20).default(""), address: z.string().trim().max(200).default(""),
+  items: z.array(itemInputSchema).min(1, "Add at least 1 menu item to create an order."),
+});
+export const addItemsSchema = z.object({ items: z.array(itemInputSchema).min(1) });
 export const patchItemSchema = z.object({
   qty: z.number().int().min(1).max(99).optional(), note: z.string().trim().max(120).optional(),
   kitchen_status: z.enum(["preparing", "ready", "served"]).optional(), cancel: z.boolean().optional(), cancel_reason: z.string().trim().max(200).optional(),
@@ -28,18 +37,41 @@ export const changed = (o: OrderDoc, extra: Record<string, unknown> = {}) => emi
 
 function assertEditable(o: OrderDoc) { if (o.status !== "open") throw new AppError(400, o.status === "billed" ? "This order is billed. Void the bill to change it." : `This order is ${o.status}.`); }
 
+async function resolveOrderItems(lines: z.infer<typeof itemInputSchema>[]) {
+  const ids = [...new Set(lines.map(i => i.menu_item_id))];
+  const menu = await MenuItemModel.find({ _id: { $in: ids.map(i => oid(i, "Menu item")) } });
+  const now = new Date();
+  return lines.map(line => {
+    const m = menu.find(x => x.id === line.menu_item_id);
+    if (!m) throw new AppError(404, "Menu item not found");
+    if (!m.is_available) throw new AppError(400, `${m.name} is not available right now.`);
+    return { menu_item_id: m._id, item_name: m.name, unit_price: m.price, is_veg: m.is_veg, qty: line.qty, note: line.note, kitchen_status: "pending", sent_at: now };
+  });
+}
+
 export async function createOrder(input: z.infer<typeof createOrderSchema>, user: AuthUser) {
   if (input.type === "dine_in" && !input.table_id) throw new AppError(422, "Choose a table for a dine-in order.");
+  if (!input.items?.length) throw new AppError(422, "Add at least 1 menu item to create an order.");
   const table = input.type === "dine_in" ? found(await TableModel.findById(oid(input.table_id, "Table")), "Table") : null;
   if (input.customer_id) found(await CustomerModel.findById(oid(input.customer_id, "Customer")), "Customer");
-  // A table whose order has nothing on it yet is still free: hand that empty order back instead of failing on the one-order-per-table rule.
-  if (table) { const empty = await OrderModel.findOne({ table_id: table._id, status: "open", items: { $size: 0 } }); if (empty) return empty; }
+  const resolvedItems = await resolveOrderItems(input.items);
+  // If a table has an open order with zero live (non-cancelled) items, close it so a fresh order can be created cleanly.
+  if (table) {
+    const existingOpen = await OrderModel.findOne({ is_deleted: { $ne: true }, table_id: table._id, status: "open" });
+    if (existingOpen && !existingOpen.items.some((i: any) => i.kitchen_status !== "cancelled")) {
+      existingOpen.status = "cancelled";
+      existingOpen.cancel_reason = existingOpen.cancel_reason || "All items cancelled";
+      await existingOpen.save();
+    }
+  }
   const order = await withTransaction(async s => {
     // The unique partial index on table_id makes a second active order on one table a 409.
-    const [o] = await OrderModel.create([{ ...input, table_id: table?._id ?? null, customer_id: input.customer_id ?? null, order_no: await nextSeq("order", s), created_by: user.id, created_by_name: user.name }], { session: s });
+    const { items: _rawItems, ...rest } = input;
+    const [o] = await OrderModel.create([{ ...rest, items: resolvedItems, table_id: table?._id ?? null, customer_id: input.customer_id ?? null, order_no: await nextSeq("order", s), created_by: user.id, created_by_name: user.name }], { session: s });
     return o;
   });
   emit("tables:updated", { table_id: table?.id });
+  changed(order, { kind: "items_added" });
   return order;
 }
 
@@ -70,6 +102,10 @@ export async function updateItem(itemId: string, input: z.infer<typeof patchItem
       if (!input.cancel_reason) throw new AppError(422, "Enter a reason for cancelling.");
       item.kitchen_status = "cancelled"; item.cancel_reason = input.cancel_reason;
     }
+    if (!order.items.some((i: any) => i.kitchen_status !== "cancelled")) {
+      order.status = "cancelled";
+      order.cancel_reason = order.cancel_reason || input.cancel_reason || "All items cancelled";
+    }
   } else if (wantsEdit) {
     assertEditable(order);
     if (status !== "pending") throw new AppError(400, "The kitchen has started this item, so it can't be edited.");
@@ -93,7 +129,7 @@ export async function transferOrder(orderId: string, toTableId: string) {
     if (order.status !== "open" && order.status !== "billed") throw new AppError(400, `This order is ${order.status}.`);
     const to = found(await TableModel.findById(oid(toTableId, "Table")).session(s ?? null), "Table");
     if (String(order.table_id) === to.id) throw new AppError(400, "The order is already on that table.");
-    if (await OrderModel.exists({ table_id: to._id, status: { $in: ["open", "billed"] } }).session(s ?? null)) throw new AppError(409, `${to.name} is not free.`);
+    if (await OrderModel.exists({ is_deleted: { $ne: true }, table_id: to._id, status: { $in: ["open", "billed"] } }).session(s ?? null)) throw new AppError(409, `${to.name} is not free.`);
     order.table_id = to._id; await order.save({ session: s });
     await InvoiceModel.updateMany({ order_id: order._id, status: { $in: ["unpaid", "partial"] } }, { table_name: to.name }, { session: s }); // keep the unpaid bill's table in step
     emit("tables:updated", {}); changed(order, { kind: "transferred" }); return order;
@@ -108,7 +144,7 @@ export async function cancelOrder(orderId: string, reason: string | undefined, u
   emit("tables:updated", {}); changed(order, { kind: "cancelled" }); return order;
 }
 
-export async function setOrderCustomer(orderId: string, body: { type?: "dine_in" | "takeaway" | "delivery"; table_id?: string | null; customer_id?: string | null; customer_name?: string; phone?: string; address?: string }) {
+export async function setOrderCustomer(orderId: string, body: { type?: "dine_in" | "takeaway" | "delivery"; delivery_platform?: (typeof DELIVERY_PLATFORMS)[number]; platform_order_id?: string; table_id?: string | null; customer_id?: string | null; customer_name?: string; phone?: string; address?: string }) {
   const order = found(await OrderModel.findById(oid(orderId, "Order")), "Order"); assertEditable(order);
   if (body.type && body.type !== order.type) {
     if (body.type === "dine_in") { if (!body.table_id) throw new AppError(422, "Choose a table for a dine-in order."); order.table_id = found(await TableModel.findById(oid(body.table_id, "Table")), "Table")._id; }
@@ -117,7 +153,7 @@ export async function setOrderCustomer(orderId: string, body: { type?: "dine_in"
   }
   if (body.customer_id) found(await CustomerModel.findById(oid(body.customer_id, "Customer")), "Customer");
   if (body.customer_id !== undefined) order.customer_id = body.customer_id ? new Types.ObjectId(body.customer_id) : null;
-  for (const k of ["customer_name", "phone", "address"] as const) if (body[k] !== undefined) order[k] = body[k]!;
+  for (const k of ["customer_name", "phone", "address", "delivery_platform", "platform_order_id"] as const) if (body[k] !== undefined) order[k] = body[k]!;
   return order.save();
 }
 export type { ClientSession };

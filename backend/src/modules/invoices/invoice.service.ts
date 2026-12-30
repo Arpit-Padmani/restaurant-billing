@@ -17,6 +17,14 @@ import { InvoiceModel, amountPaid } from "./invoice.model.js";
 import type { InvoiceRequest } from "./invoice.schema.js";
 
 const TYPE_LABEL = { dine_in: "Dine-in", takeaway: "Takeaway", delivery: "Delivery" } as const;
+const PLATFORM_LABEL = { direct: "", zomato: "Zomato", swiggy: "Swiggy", other: "Other" } as const;
+const orderTypeLabel = (order: { type: string; delivery_platform?: string }) => {
+  if (order.type === "delivery") {
+    const plat = PLATFORM_LABEL[(order.delivery_platform ?? "direct") as keyof typeof PLATFORM_LABEL];
+    return plat ? `Delivery · ${plat}` : "Delivery";
+  }
+  return TYPE_LABEL[order.type as keyof typeof TYPE_LABEL] ?? "Takeaway";
+};
 const s_ = (s?: ClientSession) => s ?? null;
 
 /** Shared by preview and create: loads the order, validates the coupon and does the maths. The server alone calculates money. */
@@ -52,7 +60,7 @@ export async function createInvoice(input: InvoiceRequest, user: AuthUser) {
     const [inv] = await InvoiceModel.create([{
       invoice_no: `${settings.invoice_prefix}-${year}-${String(seq).padStart(6, "0")}`, order_id: order._id, order_no: order.order_no,
       customer_id: customer?._id ?? null, customer_name: customer?.name ?? order.customer_name, phone: customer?.phone ?? order.phone,
-      coupon_id: coupon?._id ?? null, coupon_code: coupon?.code ?? null, type_label: TYPE_LABEL[order.type as keyof typeof TYPE_LABEL], table_name: table?.name,
+      coupon_id: coupon?._id ?? null, coupon_code: coupon?.code ?? null, type_label: orderTypeLabel(order), table_name: table?.name,
       lines: billableItems(order).map(i => ({ menu_item_id: i.menu_item_id, item_name: i.item_name, unit_price: i.unit_price, qty: i.qty, is_veg: i.is_veg, note: i.note })),
       subtotal: bill.subtotal, coupon_discount: bill.couponDiscount, manual_discount: bill.manualDiscount, tax_rate: settings.tax_rate,
       cgst: bill.cgst, sgst: bill.sgst, round_off: bill.roundOff, grand_total: bill.grandTotal, created_by: user.id,
@@ -93,7 +101,7 @@ export async function voidInvoice(id: string, reason: string, user: AuthUser) {
 }
 
 export async function listInvoices(q: { q?: string; status?: string; date?: string; from?: string; to?: string }) {
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { is_deleted: { $ne: true } };
   if (q.status === "unpaid") filter.status = { $in: ["unpaid", "partial"] }; else if (q.status) filter.status = q.status;
   const from = q.date ?? q.from; const to = q.date ?? q.to ?? from;
   if (from) { if (!isDay(from) || (to && !isDay(to))) throw new AppError(422, "Use dates like 2026-12-31"); const r = istRange(from, to ?? from); filter.created_at = { $gte: r.start, $lt: r.end }; }

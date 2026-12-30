@@ -8,7 +8,7 @@ import { OrderModel } from "../orders/order.model.js";
 export const kitchenRoutes = Router();
 kitchenRoutes.use(requireAuth);
 kitchenRoutes.get("/tickets", route(async (_req, res) => {
-  const orders = await OrderModel.find({ status: { $in: ["open", "billed"] }, "items.kitchen_status": { $in: ["pending", "preparing", "ready"] } }).sort({ created_at: 1 });
+  const orders = await OrderModel.find({ is_deleted: { $ne: true }, status: { $in: ["open", "billed"] }, "items.kitchen_status": { $in: ["pending", "preparing", "ready"] } }).sort({ created_at: 1 });
   const tables = new Map((await TableModel.find({ _id: { $in: orders.map(o => o.table_id).filter(Boolean) } })).map(t => [t.id, t.name]));
   const rank = ["pending", "preparing", "ready"];
   res.json(orders.map(o => {

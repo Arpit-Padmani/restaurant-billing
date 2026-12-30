@@ -49,7 +49,7 @@ userRoutes.delete("/:id", route(async (req, res) => {
   const user = found(await UserModel.findById(oid(String(req.params.id))), "User");
   if (user.id === req.user!.id) throw new AppError(400, "You can't delete your own account.");
   await assertAdminRemains(user.id, user.role === "admin" && user.is_active);
-  const used = (await OrderModel.exists({ created_by: user._id })) || (await InvoiceModel.exists({ $or: [{ created_by: user._id }, { "payments.received_by": user._id }] }));
+  const used = (await OrderModel.exists({ is_deleted: { $ne: true }, created_by: user._id })) || (await InvoiceModel.exists({ is_deleted: { $ne: true }, $or: [{ created_by: user._id }, { "payments.received_by": user._id }] }));
   if (used) throw new AppError(409, "This user has orders or bills on record. Set them inactive instead.");
   await user.deleteOne(); res.status(204).end();
 }));

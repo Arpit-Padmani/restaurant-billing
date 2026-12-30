@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isAxiosError } from "axios";
 import { io } from "socket.io-client";
-import { api, type Table } from "../api/client";
+import { api, SILENT_HEADER, type Table } from "../api/client";
 import { apiType, mapCategory, mapCoupon, mapCustomer, mapInvoice, mapMenuItem, mapOrder, mapSettings, mapStaff, mapTable } from "../api/mappers";
 import { useAuth } from "../context/AuthContext";
-import type { AppState, Category, Coupon, Customer, Invoice, KitchenStatus, MenuItem, Order, OrderLine, OrderType, Payment, Settings, StaffUser, TableRec } from "./types";
+import type { AppState, Category, Coupon, Customer, DeliveryPlatform, Invoice, KitchenStatus, MenuItem, Order, OrderLine, OrderType, Payment, Settings, StaffUser, TableRec } from "./types";
 
 /**
  * App data, served by the REST API. Screens read `state` (camelCase) and call `actions` (async, each returns a Result).
@@ -24,18 +24,18 @@ const EMPTY: AppState = { categories: [], menu: [], tables: [], customers: [], c
 type Key = "categories" | "menu" | "tables" | "customers" | "coupons" | "orders" | "invoices" | "staff" | "settings";
 const ALL: Key[] = ["categories", "menu", "tables", "customers", "coupons", "orders", "invoices", "staff", "settings"];
 /** Roles that can't read a list simply get an empty one (the API answers 403). */
-const list = async <T,>(path: string, map: (r: any) => T, params?: object): Promise<T[]> => { try { return (await api.get(path, { params })).data.map(map); } catch { return []; } };
-const loaders: Record<Key, () => Promise<unknown>> = {
-  categories: () => list("/categories", mapCategory), menu: () => list("/menu-items", mapMenuItem), tables: () => list("/tables", mapTable), customers: () => list("/customers", mapCustomer),
-  coupons: () => list("/coupons", mapCoupon), orders: () => list("/orders", mapOrder), invoices: () => list("/invoices", mapInvoice), staff: () => list("/users", mapStaff),
-  settings: async () => { try { return mapSettings((await api.get("/settings")).data); } catch { return EMPTY.settings; } },
+const list = async <T,>(path: string, map: (r: any) => T, params?: object, silent?: boolean): Promise<T[]> => { try { return (await api.get(path, { params, ...(silent && { headers: { [SILENT_HEADER]: "1" } }) })).data.map(map); } catch { return []; } };
+const loaders: Record<Key, (silent?: boolean) => Promise<unknown>> = {
+  categories: s => list("/categories", mapCategory, undefined, s), menu: s => list("/menu-items", mapMenuItem, undefined, s), tables: s => list("/tables", mapTable, undefined, s), customers: s => list("/customers", mapCustomer, undefined, s),
+  coupons: s => list("/coupons", mapCoupon, undefined, s), orders: s => list("/orders", mapOrder, undefined, s), invoices: s => list("/invoices", mapInvoice, undefined, s), staff: s => list("/users", mapStaff, undefined, s),
+  settings: async s => { try { return mapSettings((await api.get("/settings", s ? { headers: { [SILENT_HEADER]: "1" } } : undefined)).data); } catch { return EMPTY.settings; } },
 };
 
 type Draft = Record<string, OrderLine[]>;
-type Ctx = { state: AppState; actions: ReturnType<typeof createActions>; tableViews: Table[]; loading: boolean; error: string; reload: (keys?: Key[]) => Promise<void> };
+type Ctx = { state: AppState; actions: ReturnType<typeof createActions>; tableViews: Table[]; loading: boolean; error: string; reload: (keys?: Key[], silent?: boolean) => Promise<void> };
 const AppDataContext = createContext<Ctx | undefined>(undefined);
 
-function createActions(get: () => { state: AppState; drafts: Draft }, setDrafts: (fn: (d: Draft) => Draft) => void, reload: (keys: Key[]) => Promise<void>) {
+function createActions(get: () => { state: AppState; drafts: Draft }, setDrafts: (fn: (d: Draft) => Draft) => void, reload: (keys: Key[], silent?: boolean) => Promise<void>) {
   const orderOf = (id: string) => get().state.orders.find(o => o.id === id);
   const O: Key[] = ["orders", "tables"];
   /** Run an API call, then refresh what it touched. */
@@ -44,14 +44,28 @@ function createActions(get: () => { state: AppState; drafts: Draft }, setDrafts:
 
   return {
     // ---- orders ----
-    async createOrder(p: { type: OrderType; tableId?: string | null }): Promise<Result<string>> {
-      const r = await run(async () => (await api.post("/orders", { type: apiType(p.type), table_id: p.type === "dine-in" ? p.tableId ?? null : null })).data.id as string, O); return r;
+    async createOrder(p: { type: OrderType; tableId?: string | null; deliveryPlatform?: DeliveryPlatform; platformOrderId?: string; customerName?: string; phone?: string; address?: string; items: { itemId: string; qty: number; note: string }[] }): Promise<Result<string>> {
+      if (!p.items.length) return fail("Add at least 1 menu item to create an order.");
+      const r = await run(async () => (await api.post("/orders", {
+        type: apiType(p.type),
+        table_id: p.type === "dine-in" ? p.tableId ?? null : null,
+        delivery_platform: p.type === "delivery" ? p.deliveryPlatform ?? "direct" : "direct",
+        platform_order_id: p.type === "delivery" ? p.platformOrderId ?? "" : "",
+        customer_name: p.customerName ?? "",
+        phone: p.phone ?? "",
+        address: p.address ?? "",
+        items: p.items.map(l => ({ menu_item_id: l.itemId, qty: l.qty, note: l.note })),
+      })).data.id as string, O); return r;
     },
-    async updateOrder(id: string, patch: Partial<Pick<Order, "type" | "tableId" | "customerName" | "phone" | "address" | "customerId">>): Promise<Result> {
+    async updateOrder(id: string, patch: Partial<Pick<Order, "type" | "tableId" | "deliveryPlatform" | "platformOrderId" | "customerName" | "phone" | "address" | "customerId">>, opts?: { silent?: boolean }): Promise<Result> {
       const body: Record<string, unknown> = {};
       if (patch.type) body.type = apiType(patch.type); if (patch.tableId !== undefined) body.table_id = patch.tableId; if (patch.customerId !== undefined) body.customer_id = patch.customerId;
+      if (patch.deliveryPlatform !== undefined) body.delivery_platform = patch.deliveryPlatform; if (patch.platformOrderId !== undefined) body.platform_order_id = patch.platformOrderId;
       if (patch.customerName !== undefined) body.customer_name = patch.customerName; if (patch.phone !== undefined) body.phone = patch.phone; if (patch.address !== undefined) body.address = patch.address;
-      return flat(await run(() => api.patch(`/orders/${id}`, body), O), undefined);
+      const cfg = opts?.silent ? { headers: { [SILENT_HEADER]: "1" } } : undefined;
+      const r = await call(() => api.patch(`/orders/${id}`, body, cfg));
+      await reload(O, opts?.silent);
+      return flat(r, undefined);
     },
     /** Adds a draft line (or bumps an untouched draft of the same dish). Local until sent. */
     addLine(orderId: string, itemId: string) {
@@ -72,9 +86,18 @@ function createActions(get: () => { state: AppState; drafts: Draft }, setDrafts:
     setNote(orderId: string, lineId: string, note: string) { setDrafts(d => ({ ...d, [orderId]: (d[orderId] ?? []).map(l => (l.id === lineId ? { ...l, note } : l)) })); },
     /** Posts the drafts; the kitchen sees them at once. Returns how many lines were sent. */
     async sendToKitchen(orderId: string): Promise<Result<number>> {
-      const drafts = get().drafts[orderId] ?? []; if (!drafts.length) return ok(0);
-      const r = await run(() => api.post(`/orders/${orderId}/items`, { items: drafts.map(l => ({ menu_item_id: l.itemId, qty: l.qty, note: l.note })) }), O);
-      if (!r.ok) return r; setDrafts(d => { const { [orderId]: _gone, ...rest } = d; return rest; }); return ok(drafts.length);
+      const drafts = get().drafts[orderId] ?? [];
+      if (!drafts.length) return ok(0);
+      // Remove drafts immediately before the POST so a concurrent reload/socket update never renders items twice.
+      setDrafts(d => { const { [orderId]: _gone, ...rest } = d; return rest; });
+      const r = await call(() => api.post(`/orders/${orderId}/items`, { items: drafts.map(l => ({ menu_item_id: l.itemId, qty: l.qty, note: l.note })) }));
+      if (!r.ok) {
+        // Restore unsent drafts if the request failed so nothing is lost.
+        setDrafts(d => ({ ...d, [orderId]: [...drafts, ...(d[orderId] ?? [])] }));
+        return r;
+      }
+      await reload(O);
+      return ok(drafts.length);
     },
     /** Kitchen: move every line in `from` one step to `to`. */
     async setLineStatuses(orderId: string, from: KitchenStatus, to: KitchenStatus): Promise<Result> {
@@ -85,6 +108,11 @@ function createActions(get: () => { state: AppState; drafts: Draft }, setDrafts:
       const l = orderOf(orderId)?.lines.find(x => x.id === lineId);
       if (l?.status === "draft") { setDrafts(d => ({ ...d, [orderId]: (d[orderId] ?? []).filter(x => x.id !== lineId) })); return ok(undefined); }
       return flat(await run(() => api.patch(`/order-items/${lineId}`, { cancel: true, cancel_reason: reason }), O), undefined);
+    },
+    async cancelOrder(orderId: string, reason?: string): Promise<Result> {
+      const r = await run(() => api.post(`/orders/${orderId}/cancel`, reason?.trim() ? { reason: reason.trim() } : {}), O);
+      if (r.ok) setDrafts(d => { const { [orderId]: _gone, ...rest } = d; return rest; });
+      return flat(r, undefined);
     },
     async transferOrder(fromTableId: string, toTableId: string): Promise<Result> {
       const o = get().state.orders.find(x => x.tableId === fromTableId && activeOrderStatuses.includes(x.status as "open")); if (!o) return fail("That table has no open order.");
@@ -155,20 +183,25 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const state = useMemo<AppState>(() => ({ ...server, orders: server.orders.map(o => (drafts[o.id]?.length ? { ...o, lines: [...o.lines, ...drafts[o.id]] } : o)) }), [server, drafts]);
   const ref = useRef({ state, drafts }); ref.current = { state, drafts };
 
-  const reload = useCallback(async (keys: Key[] = ALL) => {
-    const results = await Promise.all(keys.map(k => loaders[k]().then(v => [k, v] as const)));
+  const reload = useCallback(async (keys: Key[] = ALL, silent = false) => {
+    const results = await Promise.all(keys.map(k => loaders[k](silent).then(v => [k, v] as const)));
     setServer(s => { const n = { ...s } as Record<string, unknown>; for (const [k, v] of results) n[k] = v; return n as unknown as AppState; });
-    if (keys.includes("tables")) { try { setTableViews((await api.get("/tables")).data); } catch { setTableViews([]); } }
+    if (keys.includes("tables")) { try { setTableViews((await api.get("/tables", silent ? { headers: { [SILENT_HEADER]: "1" } } : undefined)).data); } catch { setTableViews([]); } }
   }, []);
 
   useEffect(() => {
     if (!user) { setServer(EMPTY); setDrafts({}); setTableViews([]); return; }
     setLoading(true); setError("");
     reload().catch(e => setError(errorText(e))).finally(() => setLoading(false));
-    // Live updates: the kitchen and floor screens refresh when anyone changes an order or bill.
-    const socket = io({ auth: { token: localStorage.getItem("billing_token") }, transports: ["websocket", "polling"] });
+    // Live updates: use Socket.IO locally; on serverless hosts (e.g. Vercel) fall back to silent polling.
+    if (import.meta.env.VITE_DISABLE_SOCKET === "true") {
+      const iv = setInterval(() => void reload(["orders", "tables", "invoices"], true), 15000);
+      return () => clearInterval(iv);
+    }
+    const socketOrigin = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/api\/?$/, "").replace(/\/+$/, "") || undefined;
+    const socket = io(socketOrigin, { auth: { token: localStorage.getItem("billing_token") }, transports: ["websocket", "polling"] });
     let t: ReturnType<typeof setTimeout> | undefined;
-    const refresh = () => { clearTimeout(t); t = setTimeout(() => void reload(["orders", "tables", "invoices"]), 300); };
+    const refresh = () => { clearTimeout(t); t = setTimeout(() => void reload(["orders", "tables", "invoices"], true), 300); };
     socket.on("kitchen:updated", refresh); socket.on("tables:updated", refresh);
     return () => { clearTimeout(t); socket.close(); };
   }, [user?.id, reload]);
@@ -184,7 +217,8 @@ export function useAppData() {
 
 // ---- derived views ----
 export const orderSubtotal = (o: Order) => o.lines.filter(countable).reduce((t, l) => t + l.qty * l.unitPrice, 0);
-export const activeOrderForTable = (orders: Order[], tableId: string) => orders.find(o => o.tableId === tableId && (o.status === "open" || o.status === "billed"));
+export const activeOrderForTable = (orders: Order[], tableId: string) =>
+  orders.find(o => o.tableId === tableId && (o.status === "billed" || (o.status === "open" && o.lines.some(l => l.status !== "cancelled"))));
 export const invoiceForOrder = (invoices: Invoice[], orderId: string) => invoices.find(i => i.orderId === orderId && i.status !== "void");
 /** Tables with live status (free / open / billed) exactly as the server derives it. */
 export const useTableViews = (): Table[] => useAppData().tableViews;

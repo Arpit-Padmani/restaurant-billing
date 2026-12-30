@@ -6,8 +6,8 @@ export type Column<T> = { header: string; align?: "left" | "right" | "center"; c
 const al = { left: "text-left", right: "text-right", center: "text-center" };
 
 /** Bordered table with header row, dividers and an empty state. */
-export function DataTable<T>({ columns, rows, rowKey, empty, rowClassName }: {
-  columns: Column<T>[]; rows: T[]; rowKey: (r: T) => string; empty?: { icon: string; title: string; text: string }; rowClassName?: (r: T) => string;
+export function DataTable<T>({ columns, rows, rowKey, empty, rowClassName, onRowClick }: {
+  columns: Column<T>[]; rows: T[]; rowKey: (r: T) => string; empty?: { icon: string; title: string; text: string }; rowClassName?: (r: T) => string; onRowClick?: (r: T) => void;
 }) {
   return <Panel className="overflow-hidden">
     <div className="overflow-x-auto">
@@ -16,7 +16,7 @@ export function DataTable<T>({ columns, rows, rowKey, empty, rowClassName }: {
           {columns.map((c, i) => <th key={c.header + i} scope="col" className={`px-gutter-md py-gutter-md font-label text-label-md first:pl-gutter-lg last:pr-gutter-lg ${al[c.align ?? "left"]}`}>{c.header}</th>)}
         </tr></thead>
         <tbody className="divide-y divide-outline-variant/60">
-          {rows.map(r => <tr key={rowKey(r)} className={rowClassName?.(r)}>
+          {rows.map(r => <tr key={rowKey(r)} className={rowClassName?.(r)} onClick={onRowClick ? () => onRowClick(r) : undefined}>
             {columns.map((c, i) => <td key={i} className={`px-gutter-md py-gutter-md align-middle font-body text-body-md first:pl-gutter-lg last:pr-gutter-lg ${al[c.align ?? "left"]} ${c.className ?? ""}`}>{c.cell(r)}</td>)}
           </tr>)}
         </tbody>

@@ -37,7 +37,7 @@ export function Login() {
         <form onSubmit={submit} noValidate className="flex flex-col gap-gutter-lg">
           <InputField label="Staff email" icon="mail" type="email" inputMode="email" autoComplete="username" placeholder="name@mirchandmasala.in" value={email} onChange={e => setEmail(e.target.value)} />
           <InputField label="Password" hint="PIN or passphrase" icon="lock" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
-          <Button type="submit" size="lg" full iconRight="arrow_forward" disabled={loading}>{loading ? "Signing in…" : "Sign in"}</Button>
+          <Button type="submit" size="lg" full iconRight="arrow_forward" loading={loading}>{loading ? "Signing in…" : "Sign in"}</Button>
         </form>
         <div className="flex flex-col gap-gutter-sm border-t border-outline-variant/60 pt-gutter-lg">
           <p className="font-label text-label-sm text-on-surface-variant">Role-based start screens</p>
